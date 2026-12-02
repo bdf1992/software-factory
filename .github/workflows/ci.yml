@@ -1,0 +1,36 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  factory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Factory unit tests
+        run: python -m unittest discover -s tests -v
+      - name: C# characterization tests
+        run: dotnet run --project modern/Estimator.Tests -c Release
+      - name: Inventory (every legacy unit has a port)
+        run: python -m factory inventory
+      - name: Parity gate (legacy C++ vs .NET over the corpus)
+        run: python -m factory parity --jobs 20000 --out /tmp/reports/parity
+      - name: Mutation check (the harness catches seeded porting mistakes)
+        run: python -m factory mutants --out /tmp/reports/mutants
+      - name: API smoke (ASP.NET Core returns the legacy price)
+        run: ./scripts/api-smoke.sh
+      - name: Reports to the run summary
+        if: always()
+        run: cat /tmp/reports/*.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: factory-reports
+          path: /tmp/reports/

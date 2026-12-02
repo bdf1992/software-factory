@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A dependency-free test runner: the build has no package sources (see nuget.config). -->
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../Estimator.Core/Estimator.Core.csproj" /></ItemGroup>
+</Project>

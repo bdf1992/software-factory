@@ -1,0 +1,10 @@
+{
+  "money":      {"status": "parity-verified", "cs": "Estimator.Money"},
+  "imposition": {"status": "parity-verified", "cs": "Estimator.Imposition"},
+  "sheets":     {"status": "parity-verified", "cs": "Estimator.Sheets"},
+  "paper":      {"status": "parity-verified", "cs": "Estimator.Paper"},
+  "press":      {"status": "parity-verified", "cs": "Estimator.Press"},
+  "ink":        {"status": "parity-verified", "cs": "Estimator.Ink"},
+  "finishing":  {"status": "parity-verified", "cs": "Estimator.Finishing"},
+  "total":      {"status": "parity-verified", "cs": "Estimator.TotalPrice"}
+}

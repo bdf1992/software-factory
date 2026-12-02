@@ -1,0 +1,15 @@
+[
+  {"id": "bankers-rounding", "why": "Math.Round's default is half-to-even; std::round is half away from zero",
+   "find": "Math.Round(v * 100.0, MidpointRounding.AwayFromZero)", "replace": "Math.Round(v * 100.0)"},
+  {"id": "minimum-after-rush", "why": "applying the minimum charge after the rush surcharge instead of before",
+   "find": "        if (t < MinimumCharge) t = MinimumCharge;\n        if (j.Rush) t = Money(t * RushFactor);",
+   "replace": "        if (j.Rush) t = Money(t * RushFactor);\n        if (t < MinimumCharge) t = MinimumCharge;"},
+  {"id": "spoilage-rounded", "why": "\"fixing\" integer truncation of spoilage sheets by rounding",
+   "find": "int spoilage = run * j.SpoilagePercent / 100;", "replace": "int spoilage = (int)Math.Round(run * j.SpoilagePercent / 100.0);"},
+  {"id": "decimal-rate", "why": "moving the float press rate to decimal, which changes the stored value",
+   "find": "return Money(hours * j.PressRatePerHour);", "replace": "return Money(hours * (double)(decimal)j.PressRatePerHour);"},
+  {"id": "no-rotation", "why": "porting only the straight imposition layout",
+   "find": "return Math.Max(straight, rotated);", "replace": "return straight;"},
+  {"id": "run-sheets-truncated", "why": "integer division where legacy rounds the run up",
+   "find": "int run = (int)Math.Ceiling(j.Qty / (double)up);", "replace": "int run = j.Qty / up;"}
+]

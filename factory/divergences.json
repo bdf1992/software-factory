@@ -1,0 +1,4 @@
+{
+  "_doc": "Approved, intentional differences between legacy and modern output. Empty means exact parity is required. An entry needs a field, a reason, an approver and a date; see docs/divergences.md.",
+  "approved": []
+}

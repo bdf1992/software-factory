@@ -1,0 +1,38 @@
+name: agent-migrate
+# Manual: a model proposes a port of one unit; the factory gates it and publishes a review packet.
+# Nothing is committed. Needs the ANTHROPIC_API_KEY repo secret.
+on:
+  workflow_dispatch:
+    inputs:
+      unit:
+        description: Unit to port (see python -m factory inventory)
+        default: total
+        required: true
+      model:
+        description: Claude model id
+        default: claude-sonnet-5-5
+        required: true
+permissions:
+  contents: read
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      FACTORY_MODEL: ${{ inputs.model }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: test -n "$ANTHROPIC_API_KEY" || { echo "Add the ANTHROPIC_API_KEY repo secret first"; exit 1; }
+      - name: Agent proposes, factory decides
+        run: python -m factory migrate "${{ inputs.unit }}" --live --out /tmp/review
+      - name: Review packet
+        if: always()
+        run: |
+          f=/tmp/review/${{ inputs.unit }}/REVIEW.md
+          [ -f "$f" ] && { cat "$f"; cat "$f" >> "$GITHUB_STEP_SUMMARY"; } || true
