@@ -1,90 +1,29 @@
 """Software factory for moving a legacy C++ kernel to .NET without changing a cent.
 
-    python -m factory build          compile both kernels into .factory/bin
     python -m factory inventory      list migration units and their status
-    python -m factory parity         run both kernels over the corpus; gate on unexplained divergences
-    python -m factory mutants        prove the harness catches the classic migration mistakes
-    python -m factory migrate UNIT   agent proposes a port of one unit; produces a review packet only
+    python -m factory accept         the full acceptance procedure on the current port (what CI runs)
+    python -m factory mutants        prove the procedure rejects the classic migration mistakes
+    python -m factory propose UNIT   ask a model for a port of one unit (needs the API key; runs nothing)
+    python -m factory review UNIT --proposal FILE
+                                     run a proposal through the same acceptance procedure; write REVIEW.md
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from . import corpus, parity
+from .accept import ROOT, STEPS, accept, report_md
 
-ROOT = Path(__file__).resolve().parent.parent
-WORK = ROOT / ".factory"
-LEGACY_SRC = ROOT / "legacy" / "estimate.cpp"
 MODERN = ROOT / "modern"
 CS_FILE = Path("Estimator.Core") / "Estimator.cs"
-REGISTER = ROOT / "factory" / "divergences.json"
+LEGACY_SRC = ROOT / "legacy" / "estimate.cpp"
 LEDGER = ROOT / "factory" / "units.json"
-
-
-def sh(cmd, cwd=None) -> str:
-    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
-    if p.returncode != 0:
-        raise RuntimeError(f"{' '.join(map(str, cmd))} failed:\n{p.stdout[-2000:]}\n{p.stderr[-2000:]}")
-    return p.stdout
-
-
-def sha(data: str | bytes) -> str:
-    return hashlib.sha256(data.encode() if isinstance(data, str) else data).hexdigest()[:12]
-
-
-def build_legacy(out: Path) -> Path:
-    out.mkdir(parents=True, exist_ok=True)
-    exe = out / "legacy"
-    sh(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-o", str(exe), str(LEGACY_SRC)])
-    return exe
-
-
-def build_modern(src: Path, out: Path) -> list[str]:
-    sh(["dotnet", "build", str(src / "Estimator.Cli" / "Estimator.Cli.csproj"), "-c", "Release", "-o", str(out),
-        "--nologo", "-v", "q"])
-    return ["dotnet", str(out / "Estimator.Cli.dll")]
-
-
-def modern_digest(src: Path) -> str:
-    files = sorted(p for p in src.rglob("*.cs") if "/bin/" not in str(p) and "/obj/" not in str(p))
-    return sha(b"".join(p.read_bytes() for p in files))
-
-
-def git_state() -> tuple[str, bool]:
-    try:
-        commit = sh(["git", "rev-parse", "--short=12", "HEAD"], cwd=ROOT).strip()
-        dirty = bool(sh(["git", "status", "--porcelain", "--", "legacy", "modern", "factory"], cwd=ROOT).strip())
-        return commit, dirty
-    except RuntimeError:
-        return "unknown", True
-
-
-def run_parity(legacy_cmd, modern_cmd, jobs: list[str], modern_src: Path) -> tuple[dict, list[dict], list[dict], dict]:
-    legacy_out = parity.run(legacy_cmd, jobs)
-    modern_out = parity.run(modern_cmd, jobs)
-    diffs = parity.compare(legacy_out, modern_out)
-    open_ = parity.unexplained(diffs, parity.load_register(REGISTER))
-    commit, dirty = git_state()
-    prov = {"legacy_sha": sha(LEGACY_SRC.read_bytes()), "modern_sha": modern_digest(modern_src),
-            "corpus_sha": sha("\n".join(jobs)), "commit": commit, "dirty": dirty}
-    return parity.summarize(diffs, len(jobs)), diffs, open_, prov
-
-
-# ---------------------------------------------------------------- commands
-
-def cmd_build(a) -> int:
-    build_legacy(WORK / "bin")
-    build_modern(MODERN, WORK / "bin" / "modern")
-    print("built legacy and modern kernels into .factory/bin")
-    return 0
+WORK = ROOT / ".factory"
 
 
 def units_in_cpp() -> list[str]:
@@ -97,43 +36,8 @@ def cs_unit(text: str, unit: str) -> str | None:
 
 
 def cpp_unit(unit: str) -> str:
-    text = LEGACY_SRC.read_text()
-    m = re.search(rf"// unit:{unit}.*?\n(.*?\n}}\n)", text, re.S)
+    m = re.search(rf"// unit:{unit}.*?\n(.*?\n}}\n)", LEGACY_SRC.read_text(), re.S)
     return m.group(1) if m else ""
-
-
-def cmd_inventory(a) -> int:
-    ledger = json.loads(LEDGER.read_text())
-    cs = (MODERN / CS_FILE).read_text()
-    print(f"{'unit':<12} {'C++':<5} {'C#':<5} status")
-    missing = 0
-    for u in units_in_cpp():
-        has_cs = cs_unit(cs, u) is not None
-        missing += not has_cs
-        print(f"{u:<12} {'yes':<5} {'yes' if has_cs else 'NO':<5} {ledger.get(u, {}).get('status', 'unrecorded')}")
-    return 1 if missing else 0
-
-
-def cmd_parity(a) -> int:
-    jobs = corpus.generate(a.jobs)
-    legacy = [str(build_legacy(WORK / "bin"))]
-    modern = build_modern(MODERN, WORK / "bin" / "modern")
-    summary, diffs, open_, prov = run_parity(legacy, modern, jobs, MODERN)
-    out = Path(a.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.with_suffix(".json").write_text(json.dumps({"provenance": prov, "summary": summary, "divergences": diffs}, indent=2))
-    out.with_suffix(".md").write_text(parity.report_md(summary, diffs, open_, prov))
-    print(json.dumps(summary, indent=2))
-    print("GATE:", "PASS" if not open_ else f"FAIL {len(open_)} unexplained divergences")
-    return 1 if open_ else 0
-
-
-def apply_patch(src_root: Path, find: str, replace: str) -> None:
-    f = src_root / CS_FILE
-    text = f.read_text()
-    if text.count(find) != 1:
-        raise RuntimeError(f"patch target must occur exactly once: {find[:60]!r}")
-    f.write_text(text.replace(find, replace))
 
 
 def copy_modern(tmp: Path) -> Path:
@@ -142,58 +46,105 @@ def copy_modern(tmp: Path) -> Path:
     return dst
 
 
+def replace_unit(src: Path, unit: str, code: str) -> None:
+    f = src / CS_FILE
+    text = f.read_text()
+    current = cs_unit(text, unit)
+    if current is None:
+        raise SystemExit(f"unknown unit: {unit}")
+    f.write_text(text.replace(current, code.strip("\n"), 1))
+
+
+def write_report(res, out: Path) -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.with_suffix(".md").write_text(report_md(res))
+    out.with_suffix(".json").write_text(json.dumps({"verdict": res.verdict(), "steps": res.steps, "summary": res.summary,
+                                                    "provenance": res.provenance, "evidence": res.evidence,
+                                                    "divergences": res.diffs}, indent=2))
+
+
+def cmd_inventory(a) -> int:
+    ledger = json.loads(LEDGER.read_text())
+    cs = (MODERN / CS_FILE).read_text()
+    print(f"{'unit':<12} {'C++':<5} {'C#':<5} status")
+    missing = 0
+    for u in units_in_cpp():
+        has = cs_unit(cs, u) is not None
+        missing += not has
+        print(f"{u:<12} {'yes':<5} {'yes' if has else 'NO':<5} {ledger.get(u, {}).get('status', 'unrecorded')}")
+    return 1 if missing else 0
+
+
+def cmd_accept(a) -> int:
+    res = accept(MODERN, a.jobs)
+    write_report(res, Path(a.out))
+    for n, ok, d in res.steps:
+        print(f"{'ok  ' if ok else 'FAIL'} {n:<7} {d}")
+    print("VERDICT:", res.verdict())
+    return 0 if res.ok else 1
+
+
 def cmd_mutants(a) -> int:
-    """Each mutant is a mistake a careful engineer could make while porting. All must be caught."""
+    """Each mutant is a mistake a careful engineer could make while porting. All must be rejected."""
     mutants = json.loads((ROOT / "factory" / "mutants.json").read_text())
-    jobs = corpus.generate(a.jobs)
-    legacy = [str(build_legacy(WORK / "bin"))]
-    escaped = 0
-    rows = []
+    escaped, rows = 0, []
     for m in mutants:
         with tempfile.TemporaryDirectory() as tmp:
             src = copy_modern(Path(tmp))
-            apply_patch(src, m["find"], m["replace"])
-            modern = build_modern(src, Path(tmp) / "out")
-            summary, _, open_, _ = run_parity(legacy, modern, jobs, src)
-        caught = len(open_) > 0
+            f = src / m.get("file", str(CS_FILE))
+            text = f.read_text()
+            if text.count(m["find"]) != 1:
+                raise SystemExit(f"mutant {m['id']}: patch target must occur exactly once")
+            f.write_text(text.replace(m["find"], m["replace"]))
+            res = accept(src, a.jobs, work=Path(tmp) / "work", steps=m.get("steps", STEPS), stop_on_fail=False)
+        caught = not res.ok
+        failed_at = ",".join(n for n, ok, _ in res.steps if not ok) or "-"
         escaped += not caught
-        fields = ",".join(sorted(summary["by_field"])) or "-"
-        rows.append((m["id"], caught, summary["jobs_affected"], fields, m["why"]))
-        print(f"{'CAUGHT ' if caught else 'ESCAPED'} {m['id']:<22} jobs={summary['jobs_affected']:<5} fields={fields}")
+        jobs = "-"
+        if res.summary:
+            jobs = str(res.summary["jobs_affected"]) + (" + invalid evidence" if res.summary["invalid_evidence"] else "")
+        rows.append((m["id"], caught, failed_at, jobs, m["why"]))
+        print(f"{'CAUGHT ' if caught else 'ESCAPED'} {m['id']:<24} by={failed_at:<22} jobs={jobs}")
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    md = ["# Mutation check", "", f"{len(mutants) - escaped} of {len(mutants)} seeded porting mistakes caught by parity.", "",
-          "| mutant | caught | jobs affected | fields | the mistake |", "|---|---|---|---|---|"]
-    md += [f"| {i} | {'yes' if c else '**no**'} | {n} | {f} | {w} |" for i, c, n, f, w in rows]
+    md = ["# Mutation check", "", f"{len(mutants) - escaped} of {len(mutants)} seeded mistakes rejected by the acceptance procedure.",
+          "", "Every step runs for every mutant, so the table shows each layer that independently rejects it.", "",
+          "| mutant | rejected | rejected by | parity: jobs affected | the mistake |", "|---|---|---|---|---|"]
+    md += [f"| {i} | {'yes' if c else '**no**'} | {s} | {n} | {w} |" for i, c, s, n, w in rows]
     out.with_suffix(".md").write_text("\n".join(md) + "\n")
     print("GATE:", "PASS" if not escaped else f"FAIL {escaped} mutants escaped")
     return 1 if escaped else 0
 
 
-def cmd_migrate(a) -> int:
+def cmd_propose(a) -> int:
     from . import agent
-    return agent.migrate(a.unit, live=a.live, jobs=a.jobs, out_dir=Path(a.out),
-                         proposal_file=Path(a.proposal) if a.proposal else None)
+    return agent.propose(a.unit, Path(a.out))
+
+
+def cmd_review(a) -> int:
+    from . import agent
+    return agent.review(a.unit, Path(a.proposal), a.jobs, Path(a.out))
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="factory", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("build")
     sub.add_parser("inventory")
-    for name in ("parity", "mutants"):
+    for name in ("accept", "mutants"):
         s = sub.add_parser(name)
         s.add_argument("--jobs", type=int, default=5000)
         s.add_argument("--out", default=str(WORK / "reports" / name))
-    m = sub.add_parser("migrate")
-    m.add_argument("unit")
-    m.add_argument("--live", action="store_true", help="call the model (needs ANTHROPIC_API_KEY and FACTORY_MODEL)")
-    m.add_argument("--proposal", help="run a supplied proposal (human or another agent) through the same gate")
-    m.add_argument("--jobs", type=int, default=2000)
-    m.add_argument("--out", default=str(WORK / "review"))
+    pr = sub.add_parser("propose")
+    pr.add_argument("unit")
+    pr.add_argument("--out", default=str(WORK / "proposals"))
+    rv = sub.add_parser("review")
+    rv.add_argument("unit")
+    rv.add_argument("--proposal", required=True)
+    rv.add_argument("--jobs", type=int, default=5000)
+    rv.add_argument("--out", default=str(WORK / "review"))
     a = p.parse_args(argv)
-    return {"build": cmd_build, "inventory": cmd_inventory, "parity": cmd_parity, "mutants": cmd_mutants,
-            "migrate": cmd_migrate}[a.cmd](a)
+    return {"inventory": cmd_inventory, "accept": cmd_accept, "mutants": cmd_mutants, "propose": cmd_propose,
+            "review": cmd_review}[a.cmd](a)
 
 
 if __name__ == "__main__":

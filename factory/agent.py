@@ -1,47 +1,44 @@
-"""The agent step: a model proposes a port of one unit; the factory decides whether a person sees it.
+"""The agent step, split in two so the model and the candidate code never share a process or a secret.
 
-The model never writes into modern/. Its proposal is checked for forbidden APIs, compiled in a
-scratch copy, and run through parity. The output is a review packet: the C++ unit, the proposed
-C#, the diff against the current port, and the parity result. Merging is a human action.
+propose: calls the model with the API key and writes proposal.cs. It runs nothing it receives.
+review:  has no key. It puts the proposal into a scratch copy and runs the same acceptance procedure
+         CI uses (build, IL audit, characterization tests, parity, API parity), with candidate code
+         executing only inside the sandbox. It writes REVIEW.md. Merging stays a human action.
 """
 from __future__ import annotations
 
 import difflib
 import json
 import os
-import re
 import tempfile
 import urllib.request
 from pathlib import Path
 
 from . import corpus
-from .__main__ import (CS_FILE, LEGACY_SRC, MODERN, WORK, build_legacy, build_modern, copy_modern, cpp_unit, cs_unit,
-                       run_parity)
+from .__main__ import CS_FILE, MODERN, copy_modern, cpp_unit, cs_unit, replace_unit
+from .accept import ROOT, accept, report_md
 
-RULES = (Path(__file__).resolve().parent.parent / "docs" / "porting-rules.md")
-FORBIDDEN = [r"\bSystem\.IO\b", r"\bFile\.", r"\bProcess\b", r"\bHttpClient\b", r"\bunsafe\b", r"\bReflection\b",
-             r"\bEnvironment\.", r"\bDllImport\b", r"\bdecimal\b", r"\bThread\b", r"\bTask\b"]
+RULES = ROOT / "docs" / "porting-rules.md"
 MAX_CHARS = 4000
 
 
-def context(unit: str, jobs: list[str], legacy_out: list[str]) -> dict:
-    current = cs_unit((MODERN / CS_FILE).read_text(), unit)
-    samples = [{"input": j, "legacy_output": o} for j, o in list(zip(jobs, legacy_out))[:12]]
-    return {"unit": unit, "cpp": cpp_unit(unit), "current_cs": current, "rules": RULES.read_text(),
-            "samples": samples}
+def context(unit: str) -> dict:
+    jobs = corpus.generate(0)[:12]
+    return {"unit": unit, "cpp": cpp_unit(unit), "current_cs": cs_unit((MODERN / CS_FILE).read_text(), unit),
+            "rules": RULES.read_text(), "sample_inputs": jobs}
 
 
-def check_proposal(code: str) -> list[str]:
-    problems = [f"forbidden construct: {p}" for p in FORBIDDEN if re.search(p, code)]
-    if len(code) > MAX_CHARS:
-        problems.append(f"proposal longer than {MAX_CHARS} characters")
-    if "// unit:" in code:
-        problems.append("proposal must not contain unit markers")
-    return problems
-
-
-def ask_model(ctx: dict) -> dict:
-    key, model = os.environ["ANTHROPIC_API_KEY"], os.environ["FACTORY_MODEL"]
+def propose(unit: str, out_dir: Path) -> int:
+    ctx = context(unit)
+    if ctx["current_cs"] is None:
+        raise SystemExit(f"unknown unit: {unit}")
+    out = out_dir / unit
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "context.json").write_text(json.dumps(ctx, indent=2))
+    key, model = os.environ.get("ANTHROPIC_API_KEY"), os.environ.get("FACTORY_MODEL")
+    if not (key and model):
+        print(f"dry run: context written to {out / 'context.json'}; set ANTHROPIC_API_KEY and FACTORY_MODEL to call a model")
+        return 0
     system = ("You port one unit of a legacy C++ print estimator to C#. Preserve behavior exactly, including "
               "rounding, truncation, float storage and order of operations; the porting rules are binding. Return "
               'JSON only: {"code": "<C# members that replace the unit block>", "notes": "<risks a reviewer should check>"}.')
@@ -50,65 +47,46 @@ def ask_model(ctx: dict) -> dict:
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body, headers={
         "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
     with urllib.request.urlopen(req, timeout=120) as r:
-        out = json.loads(r.read())
-    text = "".join(c.get("text", "") for c in out.get("content", []))
+        resp = json.loads(r.read())
+    text = "".join(c.get("text", "") for c in resp.get("content", []))
     d, _ = json.JSONDecoder().raw_decode(text, text.index("{"))
     if not isinstance(d.get("code"), str):
-        raise ValueError("model reply has no code string")
-    d["usage"] = out.get("usage", {})
-    return d
+        raise SystemExit("model reply has no code string")
+    (out / "proposal.cs").write_text(d["code"].strip("\n") + "\n")
+    (out / "notes.md").write_text((d.get("notes") or "(none)") + f"\n\nModel: {model}. Usage: {resp.get('usage', {})}\n")
+    print(f"proposal written to {out / 'proposal.cs'} (not executed)")
+    return 0
 
 
-def migrate(unit: str, live: bool, jobs: int, out_dir: Path, proposal_file: Path | None = None) -> int:
+def review(unit: str, proposal: Path, jobs: int, out_dir: Path) -> int:
+    code = proposal.read_text()
     out = out_dir / unit
     out.mkdir(parents=True, exist_ok=True)
-    corpus_jobs = corpus.generate(jobs)
-    legacy = [str(build_legacy(WORK / "bin"))]
-    from . import parity
-    legacy_out = parity.run(legacy, corpus_jobs)
-    ctx = context(unit, corpus_jobs, legacy_out)
-    if ctx["current_cs"] is None and not ctx["cpp"]:
+    current = cs_unit((MODERN / CS_FILE).read_text(), unit)
+    if current is None:
         raise SystemExit(f"unknown unit: {unit}")
-    (out / "context.json").write_text(json.dumps(ctx, indent=2))
-
-    if proposal_file:
-        proposal = {"code": proposal_file.read_text(), "notes": f"supplied from {proposal_file.name}"}
-    elif live:
-        proposal = ask_model(ctx)
-    else:
-        print(f"dry run: context packet written to {out / 'context.json'}; no model call made")
-        return 0
-
-    code = proposal["code"].strip("\n")
-    (out / "proposal.cs").write_text(code + "\n")
-    problems = check_proposal(code)
-    verdict, summary = None, None
+    problems = []
+    if len(code) > MAX_CHARS:
+        problems.append(f"proposal longer than {MAX_CHARS} characters")
+    if "// unit:" in code:
+        problems.append("proposal must not contain unit markers")
+    res = None
     if not problems:
         with tempfile.TemporaryDirectory() as tmp:
             src = copy_modern(Path(tmp))
-            f = src / CS_FILE
-            text = f.read_text()
-            current = cs_unit(text, unit)
-            f.write_text(text.replace(current, code, 1))
-            try:
-                modern = build_modern(src, Path(tmp) / "out")
-                summary, _, open_, _ = run_parity(legacy, modern, corpus_jobs, src)
-                if open_:
-                    problems.append(f"parity: {len(open_)} unexplained divergences in {summary['jobs_affected']} jobs "
-                                    f"({', '.join(sorted(summary['by_field']))})")
-            except RuntimeError as e:
-                problems.append("does not compile: " + str(e).splitlines()[-1][:300])
-    verdict = "ready for human review" if not problems else "rejected before review"
-    diff = "".join(difflib.unified_diff((ctx["current_cs"] or "").splitlines(True), (code + "\n").splitlines(True),
+            replace_unit(src, unit, code)
+            res = accept(src, jobs, work=Path(tmp) / "work")
+    verdict = "ready for human review" if res is not None and res.ok and not problems else "rejected before review"
+    notes = proposal.with_name("notes.md")
+    diff = "".join(difflib.unified_diff(current.splitlines(True), (code.strip("\n") + "\n").splitlines(True),
                                         "current", "proposed"))
     packet = [f"# Review packet: unit `{unit}`", "", f"**Verdict: {verdict}**", ""]
-    packet += [f"- {p}" for p in problems] or ["- compiles, no forbidden constructs, exact parity on "
-                                               f"{summary['jobs']} jobs"]
-    packet += ["", "## Proposer notes", "", proposal.get("notes", "") or "(none)", "",
+    packet += [f"- {p}" for p in problems]
+    if res is not None:
+        packet += [report_md(res)]
+    packet += ["## Proposer notes", "", notes.read_text() if notes.exists() else "(none)", "",
                "## Diff against the current port", "", "```diff", diff or "(identical)", "```", "",
-               "## Legacy unit", "", "```cpp", ctx["cpp"].strip(), "```", ""]
-    if proposal.get("usage"):
-        packet += [f"Model usage: {proposal['usage']}", ""]
+               "## Legacy unit", "", "```cpp", cpp_unit(unit).strip(), "```", ""]
     (out / "REVIEW.md").write_text("\n".join(packet))
     print(f"{verdict}: {out / 'REVIEW.md'}")
-    return 0 if not problems else 1
+    return 0 if verdict.startswith("ready") else 1

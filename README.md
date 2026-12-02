@@ -4,7 +4,7 @@
 
 [![ci](https://github.com/bdf1992/software-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/bdf1992/software-factory/actions/workflows/ci.yml)
 
-Agents are good at producing code that looks right. A migration needs code that *is* right, measured against the system customers already depend on. This repo is a working factory for that. The legacy kernel and its .NET port run side by side. Every output field of every job in a 20,000-job corpus is compared. Any proposed change, from a person or a model, is gated on that comparison before anyone reviews it.
+Agents are good at producing code that looks right. A migration needs code that *is* right, measured against the system customers already depend on. This repo is a working factory for that. The legacy kernel and its .NET port run side by side. Every output field of every job in a 20,000-job corpus is compared, at the line protocol and at the HTTP endpoint. Any proposed change, from a person or a model, goes through one acceptance procedure before anyone reviews it, and candidate code only ever runs in a sandbox with no secrets, no network and a read-only filesystem.
 
 The kernel is a small print estimator written for this showcase: imposition, sheets with makeready and spoilage, paper, press time, ink, finishing, markup, minimum charge and rush. It's deliberately legacy, with `double` money, a `float` rate, integer truncation and an order of operations that matters.
 
@@ -16,61 +16,66 @@ The kernel is a small print estimator written for this showcase: imposition, she
 
 ```mermaid
 flowchart LR
-    L[legacy C++ kernel] --> I[inventory<br/>units + status]
-    L --> C[corpus<br/>realistic + edge jobs]
-    P[proposal<br/>agent or person] --> G{gate}
-    C --> G
-    G -->|forbidden API| X[rejected]
-    G -->|does not compile| X
-    G -->|unexplained divergence| X
-    G -->|exact parity| R[review packet]
+    P[proposal<br/>agent or person] --> B[build]
+    B --> A{IL audit<br/>allowlist}
+    A --> T{characterization<br/>tests}
+    T --> Y{parity<br/>legacy vs port}
+    Y --> W{API parity<br/>HTTP vs line}
+    W -->|all pass| R[review packet]
     R --> H[person merges]
-    D[divergence register<br/>approved changes only] --> G
+    A & T & Y & W -->|any fail| X[rejected]
+    D[divergence register<br/>exact approved changes] --> Y
+    S[[sandbox: no secrets,<br/>no network, read-only]] -.runs.-> T & Y & W
 ```
 
-| Stage | What it does | Command |
+| Step | What it proves | Where |
 |---|---|---|
-| Inventory | Lists every legacy unit, whether it has a port, and its status in the ledger | `python -m factory inventory` |
-| Corpus | Deterministic jobs: realistic mixes plus strata for minimum charge, rush, fit failures, spoilage truncation and malformed input | built into `parity` |
-| Parity | Runs both kernels over the corpus and accounts for every differing field, mapped to the unit that owns it | `python -m factory parity` |
-| Mutation check | Seeds six classic porting mistakes into a scratch copy and requires the harness to catch each one | `python -m factory mutants` |
-| Agent step | A model proposes one unit; the factory checks forbidden constructs, compiles, runs parity, and writes a review packet. It never writes to `modern/`. | `python -m factory migrate <unit>` |
+| Build | Kernel, CLI, API and tests compile. Compiling runs no candidate code. | `factory/accept.py` |
+| IL audit | Every type and member the compiled kernel references is on a reviewed allowlist: no console, files, network, processes, environment, threads or reflection | `modern/Estimator.Audit`, `factory/kernel-allowlist.txt` |
+| Characterization tests | Each named legacy rule still holds, including cases the corpus can't reach (negative money) | `modern/Estimator.Tests` |
+| Parity | Each kernel returns one well-formed row per job, in order. Then every differing field is accounted for, against approvals bound to the exact input and the exact values reviewed. | `factory/parity.py` |
+| API parity | The ASP.NET Core endpoint returns what the line protocol returns, for every corpus job JSON can express | `scripts/api_parity.py` |
+
+CI, the mutation check and the agent's review all run this same procedure.
 
 ## What CI proves on every push
 
 | Check | Result |
 |---|---|
-| Factory unit tests (diff accounting, register, corpus, agent gate) | pass |
-| C# characterization tests, one per legacy rule | pass |
+| Factory tests: verifier, approvals, corpus, sandbox isolation, agent review end to end | pass |
 | Every legacy unit has a port | 8 of 8 |
-| Parity, legacy C++ vs .NET, 20,000+ jobs | 0 divergences |
-| Seeded porting mistakes caught | 6 of 6 |
-| ASP.NET Core API returns the legacy price | pass |
+| Acceptance on 20,000+ jobs: build, audit, characterization, parity, API parity | exact agreement |
+| Seeded mistakes rejected, with every layer run on every mutant | 12 of 12 |
 
 ## The mistakes it catches
 
-Each is a change a careful engineer could make while porting. Numbers are from the 5,203-job default corpus ([mutation report](reports/mutants.md)).
+Each mutant is a change a careful engineer, or a model, could make. Every layer runs on every mutant, so the table shows each layer that independently rejects it ([full report](reports/mutants.md)).
 
-| Mistake | Jobs whose output changed |
+| Mistake | Rejected by |
 |---|---|
-| `Math.Round` without a mode (half-to-even, where `std::round` is half away from zero) | 685 |
-| Minimum charge applied after the rush surcharge instead of before | 30 |
-| "Fixing" truncated spoilage sheets by rounding | 1,821 |
-| Moving the `float` press rate to `decimal` | **5** |
-| Porting only the straight imposition layout | 2,163 |
-| Integer division where legacy rounds the run up | 3,793 |
+| `Math.Round` without a mode (half-to-even, where `std::round` is half away from zero) | tests, parity |
+| Minimum charge applied after the rush surcharge | tests, parity |
+| "Fixing" truncated spoilage sheets by rounding | tests, parity |
+| Moving the `float` press rate to `decimal` | audit, parity (**5** jobs of 5,268) |
+| Porting only the straight imposition layout | tests, parity |
+| Integer division where legacy rounds the run up | parity |
+| Rounding the absolute value (no corpus job has negative money) | tests |
+| A correct price plus a console write | audit |
+| Filesystem access spaced out to dodge a text filter | audit |
+| Reflection over the kernel's own types | audit |
+| Dropping the job rules from the shared entry point | tests, parity, API parity |
+| Parsing decimals with .NET's lenient defaults | tests, parity |
 
-The `decimal` case is why the harness exists. It's the change a reviewer would approve on sight, and it moves 5 prices out of 5,203 by a cent. Sampled review won't find that. Exhaustive comparison does, and [ADR 0002](docs/adr/0002-money-type.md) records how the move to `decimal` will happen anyway: as an approved, listed divergence.
+The `decimal` case is why exhaustive comparison exists. A reviewer would approve it on sight, and it moves 5 prices out of 5,268 by a cent. [ADR 0002](docs/adr/0002-money-type.md) records how the move to `decimal` will still happen: as approved, listed divergences.
 
 ## The agent step
 
 ```bash
-python -m factory migrate total                      # dry run: writes the context packet the model would get
-python -m factory migrate total --proposal my.cs     # any proposal, from a person or another tool, through the same gate
-python -m factory migrate total --live               # Claude proposes (ANTHROPIC_API_KEY, FACTORY_MODEL)
+python -m factory propose total                          # model writes proposal.cs; nothing it returns is run
+python -m factory review total --proposal proposal.cs    # the full acceptance procedure, in the sandbox; writes REVIEW.md
 ```
 
-The model receives the legacy unit, the current port, the [porting rules](docs/porting-rules.md) and characterization samples. Its proposal goes through four gates: forbidden constructs (I/O, threads, reflection, interop, `decimal`), size, compilation in a scratch copy, and exact parity. The result is `REVIEW.md`, containing the verdict, the problems, the diff against the current port, and the legacy source. A proposal that fails any gate never reaches a person. A passing one still needs a person to merge it. The manual [agent-migrate workflow](.github/workflows/agent-migrate.yml) runs this against the real API.
+`propose` holds the API key and only writes text. `review` has no key, puts the proposal into a scratch copy, and runs the acceptance procedure with candidate code executing only inside bubblewrap. The packet shows the verdict for each step, the parity report (exact agreement or approved differences, listed separately), the diff and the legacy source. A passing proposal still needs a person to merge it. In the [agent-migrate workflow](.github/workflows/agent-migrate.yml) these are separate jobs, so the job that runs candidate code has no secrets.
 
 ## Supporting the legacy app during the migration
 
@@ -83,19 +88,19 @@ The two kernels stay side by side until the last unit moves, so a production def
 
 ## Run it
 
-Needs `g++` (C++17), .NET 8 SDK and Python 3.10+. No packages: the .NET build has no package sources ([`nuget.config`](modern/nuget.config)), and the factory uses only the Python standard library.
+Needs `g++` (C++17), .NET 8 SDK, Python 3.10+ and bubblewrap (`apt install bubblewrap`). No packages: the .NET build has no package sources ([`nuget.config`](modern/nuget.config)), and the factory uses only the Python standard library. Without bubblewrap the factory refuses to run candidate code; `FACTORY_ALLOW_UNSANDBOXED=1` overrides that for trusted local code only.
 
 ```bash
 python -m unittest discover -s tests
-dotnet run --project modern/Estimator.Tests -c Release
-python -m factory parity
+python -m factory accept
 python -m factory mutants
-./scripts/api-smoke.sh
 ```
 
 ## Scope
 
-This is a method shown on a small kernel (about 150 lines of C++). A real estimating system also has UI, a database, reports and integrations. The same approach applies at any deterministic boundary: capture inputs, run both implementations, account for every difference. For UI and database layers, the corpus comes from recorded production traffic instead of a generator. What does not transfer automatically is the corpus itself. Building a representative one from real jobs is most of the work, and the most valuable part.
+What this proves is agreement over the tested corpus, under a stated [input contract](docs/adr/0003-input-contract.md), at both entry points. It does not prove universal behavioral equivalence. The kernel is small (about 160 lines of C++). A real estimating system also has UI, a database, reports and integrations. The method carries over to any deterministic boundary: capture inputs, run both implementations, validate the evidence, account for every difference. For UI and database layers the corpus comes from recorded production traffic. Building a representative corpus from real jobs is most of the work, and the most valuable part.
+
+An adversarial review of the first version found six places where the evidence machinery was weaker than the claims. Each is now fixed and covered by a test; see the [case study](docs/review-case-study.md).
 
 ## Layout
 
@@ -105,9 +110,11 @@ modern/Estimator.Core       the .NET port, one marked block per legacy unit
 modern/Estimator.Cli        same line protocol as legacy, for parity
 modern/Estimator.Api        ASP.NET Core minimal API over the same kernel
 modern/Estimator.Tests      dependency-free characterization tests
-factory/                    inventory, corpus, parity, mutants, agent step, register, ledger
+modern/Estimator.Audit      IL reference audit against the kernel allowlist
+factory/                    acceptance procedure, sandbox, corpus, parity, mutants, agent step, register, allowlist
 docs/                       porting rules, ADRs, divergence approval
-reports/                    parity and mutation reports from a clean commit
+reports/                    acceptance and mutation reports from a clean commit
+scripts/api_parity.py       HTTP vs line-protocol comparison, run in the sandbox
 ```
 
 MIT licensed. Built by Brandon Freeman.

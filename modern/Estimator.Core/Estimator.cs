@@ -15,9 +15,14 @@ public static class Estimator
     public const double MinimumCharge = 35.00;
     public const double RushFactor = 1.25;
 
+    /// <summary>The legacy job rules. Every entry point (line protocol, HTTP) goes through Calculate, so all get them.</summary>
+    public static string? Validate(Job j) =>
+        j.Qty <= 0 || j.SheetsPerHour <= 0 || j.ColorsFront + j.ColorsBack <= 0 ? "invalid_job" : null;
+
     public static Estimate? Calculate(Job j, out string? error)
     {
-        error = null;
+        error = Validate(j);
+        if (error is not null) return null;
         int up = Imposition(j);
         if (up < 1)
         {

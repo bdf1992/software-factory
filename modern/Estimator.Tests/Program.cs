@@ -42,5 +42,20 @@ Check("malformed number is reported like legacy",
       LineFormat.Process("id=J3;qty=abc;fw=1;fh=1;sw=1;sh=1;stock=1;cf=1;cb=0;bleed=0;mr=1;rate=1;sph=1;spoil=0;markup=0;rush=0;cuts=0")
       == "J3|ERROR|malformed");
 
+// Review round 1: one contract for every entry point, and one input grammar for both kernels.
+Check("Calculate enforces the legacy job rules (the API path), qty 0 is invalid_job",
+      E.Calculate(Job(qty: 0), out var e0) is null && e0 == "invalid_job");
+Check("Calculate rejects zero sheets per hour and zero colors",
+      E.Calculate(Job() with { SheetsPerHour = 0 }, out var e1) is null && e1 == "invalid_job" &&
+      E.Calculate(Job() with { ColorsFront = 0 }, out var e2) is null && e2 == "invalid_job");
+const string Sample = "id=J1;qty=500;fw=3.5;fh=2;sw=19;sh=13;stock=42.5;cf=4;cb=0;bleed=0.125;mr=15;rate=85.3;sph=6000;spoil=3;markup=40;rush=0;cuts=4";
+foreach (var (field, bad) in new[] { ("qty", "500oops"), ("qty", "500.9"), ("stock", "1,000"), ("stock", "1e3"),
+                                     ("stock", "inf"), ("stock", "NaN"), ("qty", " 500"), ("qty", "9999999999"), ("rate", "0x10") })
+{
+    var line = System.Text.RegularExpressions.Regex.Replace(Sample, $";{field}=[^;]*", $";{field}={bad}");
+    Check($"input contract rejects {field}={bad}", LineFormat.Process(line) == "J1|ERROR|malformed", LineFormat.Process(line));
+}
+Check("input contract accepts an explicit plus sign", LineFormat.Process(Sample.Replace("qty=500", "qty=+500")).EndsWith("|129.56"));
+
 Console.WriteLine(failures == 0 ? "all characterization tests passed" : $"{failures} failed");
 return failures == 0 ? 0 : 1;

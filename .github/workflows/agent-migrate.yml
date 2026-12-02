@@ -1,6 +1,8 @@
 name: agent-migrate
-# Manual: a model proposes a port of one unit; the factory gates it and publishes a review packet.
-# Nothing is committed. Needs the ANTHROPIC_API_KEY repo secret.
+# Manual. Two jobs that never share a secret with candidate code:
+#   propose  holds the API key, asks the model for one unit, uploads the proposal. Runs nothing it receives.
+#   review   has no secrets, runs the proposal through the acceptance procedure in the sandbox, publishes REVIEW.md.
+# Nothing is committed; merging is a human action.
 on:
   workflow_dispatch:
     inputs:
@@ -15,11 +17,26 @@ on:
 permissions:
   contents: read
 jobs:
-  migrate:
+  propose:
     runs-on: ubuntu-latest
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       FACTORY_MODEL: ${{ inputs.model }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: test -n "$ANTHROPIC_API_KEY" || { echo "Add the ANTHROPIC_API_KEY repo secret first"; exit 1; }
+      - name: Model proposes (no candidate code runs in this job)
+        run: python -m factory propose "${{ inputs.unit }}" --out /tmp/proposals
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proposal
+          path: /tmp/proposals/${{ inputs.unit }}/
+  review:
+    needs: propose
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -28,9 +45,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: test -n "$ANTHROPIC_API_KEY" || { echo "Add the ANTHROPIC_API_KEY repo secret first"; exit 1; }
-      - name: Agent proposes, factory decides
-        run: python -m factory migrate "${{ inputs.unit }}" --live --out /tmp/review
+      - name: Sandbox (required; review refuses to run candidates without it)
+        run: |
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: actions/download-artifact@v4
+        with:
+          name: proposal
+          path: /tmp/proposal
+      - name: Acceptance procedure on the proposal
+        run: python -m factory review "${{ inputs.unit }}" --proposal /tmp/proposal/proposal.cs --out /tmp/review
       - name: Review packet
         if: always()
         run: |

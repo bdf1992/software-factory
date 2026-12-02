@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <iostream>
 #include <map>
+#include <regex>
 #include <sstream>
 #include <string>
 
@@ -91,6 +92,25 @@ static double total_price(const Job& j, double subtotal) {
     return t;
 }
 
+// Input contract (ADR 0003): integers are 1-9 digits with an optional sign; decimals are 1-12
+// digits with an optional sign and 1-6 fraction digits. No whitespace, separators, exponents,
+// hex or named values. Before v3 the kernel accepted numeric prefixes ("500oops" read as 500)
+// and stopped at a comma ("1,000" read as 1); that was a legacy defect, fixed here first.
+static const std::regex INT_TOKEN("[+-]?[0-9]{1,9}");
+static const std::regex DEC_TOKEN("[+-]?[0-9]{1,12}(\\.[0-9]{1,6})?");
+
+static bool to_int(const std::string& t, int& out) {
+    if (!std::regex_match(t, INT_TOKEN)) return false;
+    out = std::stoi(t);
+    return true;
+}
+
+static bool to_dec(const std::string& t, double& out) {
+    if (!std::regex_match(t, DEC_TOKEN)) return false;
+    out = std::stod(t);
+    return true;
+}
+
 static bool parse(const std::string& line, Job& j, std::string& err) {
     std::map<std::string, std::string> kv;
     std::stringstream ss(line);
@@ -100,24 +120,20 @@ static bool parse(const std::string& line, Job& j, std::string& err) {
         if (eq == std::string::npos) continue;
         kv[part.substr(0, eq)] = part.substr(eq + 1);
     }
+    j.id = kv.count("id") ? kv["id"] : "?";
     const char* req[] = {"id", "qty", "fw", "fh", "sw", "sh", "stock", "cf", "cb", "bleed",
                          "mr", "rate", "sph", "spoil", "markup", "rush", "cuts"};
     for (const char* k : req)
-        if (!kv.count(k)) { err = std::string("missing_") + k; j.id = kv.count("id") ? kv["id"] : "?"; return false; }
-    j.id = kv["id"];
-    j.qty = std::stoi(kv["qty"]);
-    j.fw = std::stod(kv["fw"]); j.fh = std::stod(kv["fh"]);
-    j.sw = std::stod(kv["sw"]); j.sh = std::stod(kv["sh"]);
-    j.stock = std::stod(kv["stock"]);
-    j.cf = std::stoi(kv["cf"]); j.cb = std::stoi(kv["cb"]);
-    j.bleed = std::stod(kv["bleed"]);
-    j.mr = std::stoi(kv["mr"]);
-    j.rate = std::stof(kv["rate"]);
-    j.sph = std::stoi(kv["sph"]);
-    j.spoil = std::stoi(kv["spoil"]);
-    j.markup = std::stod(kv["markup"]);
-    j.rush = std::stoi(kv["rush"]);
-    j.cuts = std::stoi(kv["cuts"]);
+        if (!kv.count(k)) { err = std::string("missing_") + k; return false; }
+    double rate = 0;
+    bool ok = to_int(kv["qty"], j.qty) && to_dec(kv["fw"], j.fw) && to_dec(kv["fh"], j.fh) &&
+              to_dec(kv["sw"], j.sw) && to_dec(kv["sh"], j.sh) && to_dec(kv["stock"], j.stock) &&
+              to_int(kv["cf"], j.cf) && to_int(kv["cb"], j.cb) && to_dec(kv["bleed"], j.bleed) &&
+              to_int(kv["mr"], j.mr) && to_dec(kv["rate"], rate) && to_int(kv["sph"], j.sph) &&
+              to_int(kv["spoil"], j.spoil) && to_dec(kv["markup"], j.markup) && to_int(kv["rush"], j.rush) &&
+              to_int(kv["cuts"], j.cuts);
+    if (!ok) { err = "malformed"; return false; }
+    j.rate = (float)rate;  // stored as float since v2; parsed as a correctly rounded double first
     if (j.qty <= 0 || j.sph <= 0 || j.cf + j.cb <= 0) { err = "invalid_job"; return false; }
     return true;
 }

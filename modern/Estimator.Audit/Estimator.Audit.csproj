@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Reads compiled IL with System.Reflection.Metadata (part of the shared framework, no packages). -->
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+</Project>

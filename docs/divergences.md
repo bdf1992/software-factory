@@ -1,14 +1,16 @@
 # Approving a divergence
 
-`factory/divergences.json` lists every intended difference between legacy and modern output. It is empty today: the port is exact.
+`factory/divergences.json` lists every intended difference between legacy and modern output. It is empty today: the port agrees exactly with legacy on the full corpus.
 
-To approve a change in output (a bug fix, the move to `decimal`):
+An approval covers one exact change and nothing else:
 
-1. Make the change on a branch and run `python -m factory parity`. The report lists every affected job and field.
-2. Add an entry for each affected field:
-   ```json
-   {"field": "press", "jobs": ["J00412", "J01877"], "reason": "decimal press rate (ADR 0002)",
-    "approved_by": "product owner", "date": "2027-01-15"}
-   ```
-   Use `"jobs": "all"` only when every job is meant to change.
-3. The parity gate passes only if every divergence matches an entry. Unlisted changes still fail.
+```json
+{"input_sha": "3f1c9a0d2b7e4c11", "field": "press", "legacy": "25.00", "modern": "25.01",
+ "reason": "decimal press rate (ADR 0002)", "approved_by": "product owner", "date": "2027-01-15"}
+```
+
+- `input_sha` identifies the job by its exact input text (shown in every parity report), so the approval cannot drift to a different job when the corpus changes size.
+- `legacy` and `modern` are the exact values reviewed. If a later change produces any other value for that job and field, parity fails again.
+- `reason`, `approved_by` and `date` are required and validated. A malformed register stops the factory; it never counts as empty.
+
+Reports list approved differences separately from exact agreement, so "PASS with N approved divergences" never reads as exact parity.
