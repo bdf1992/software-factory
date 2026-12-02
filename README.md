@@ -4,7 +4,7 @@
 
 [![ci](https://github.com/bdf1992/software-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/bdf1992/software-factory/actions/workflows/ci.yml)
 
-Agents are good at producing code that looks right. A migration needs code that *is* right, measured against the system customers already depend on. This repo is a working factory for that. The legacy kernel and its .NET port run side by side. Every output field of every job in a 20,000-job corpus is compared, at the line protocol and at the HTTP endpoint. Any proposed change, from a person or a model, goes through one acceptance procedure before anyone reviews it, and candidate code only ever runs in a sandbox with no secrets, no network and a read-only filesystem.
+Agents are good at producing code that looks right. A migration needs code that *is* right, measured against the system customers already depend on. This repo is a working factory for that. The legacy kernel and its .NET port run side by side. Every output field of every job in a 20,000-job corpus is compared, at the line protocol and at the HTTP endpoint. Any proposed change, from a person or a model, goes through one acceptance procedure before anyone reviews it, and candidate code only ever runs in a sandbox: cleared environment, no network, and a read-only view of only the system directories, toolchains and build output. The checkout, home directories and runner files are not mounted.
 
 The kernel is a small print estimator written for this showcase: imposition, sheets with makeready and spoilage, paper, press time, ink, finishing, markup, minimum charge and rush. It's deliberately legacy, with `double` money, a `float` rate, integer truncation and an order of operations that matters.
 
@@ -25,7 +25,7 @@ flowchart LR
     R --> H[person merges]
     A & T & Y & W -->|any fail| X[rejected]
     D[divergence register<br/>exact approved changes] --> Y
-    S[[sandbox: no secrets,<br/>no network, read-only]] -.runs.-> T & Y & W
+    S[[sandbox: cleared env, no network,<br/>system dirs + build output only]] -.runs.-> T & Y & W
 ```
 
 | Step | What it proves | Where |
@@ -75,7 +75,7 @@ python -m factory propose total                          # model writes proposal
 python -m factory review total --proposal proposal.cs    # the full acceptance procedure, in the sandbox; writes REVIEW.md
 ```
 
-`propose` holds the API key and only writes text. `review` has no key, puts the proposal into a scratch copy, and runs the acceptance procedure with candidate code executing only inside bubblewrap. The packet shows the verdict for each step, the parity report (exact agreement or approved differences, listed separately), the diff and the legacy source. A passing proposal still needs a person to merge it. In the [agent-migrate workflow](.github/workflows/agent-migrate.yml) these are separate jobs, so the job that runs candidate code has no secrets.
+`propose` holds the API key and only writes text. `review` has no key, puts the proposal into a scratch copy, and runs the acceptance procedure with candidate code executing only inside bubblewrap (cleared environment, no network, minimal read-only mounts). The packet shows the verdict for each step, the parity report (exact agreement or approved differences, listed separately), the diff and the legacy source. A passing proposal still needs a person to merge it. In the [agent-migrate workflow](.github/workflows/agent-migrate.yml) these are separate jobs: the job that runs candidate code is never given the API key, and inside it the candidate sees no environment variables and none of the runner's files.
 
 ## Supporting the legacy app during the migration
 

@@ -1,7 +1,8 @@
 // estimate.cpp -- legacy print-estimating kernel.
 //
 // A small, self-contained stand-in for a long-lived desktop estimator, written
-// for this showcase. It is deliberately "legacy": doubles for money, a float
+// for this showcase. The version history in these comments (v2, v3, "for years")
+// is the modeled scenario, not a real product's history. It is deliberately "legacy": doubles for money, a float
 // for one rate, integer truncation, and an order of operations that customers
 // have priced against for years. The factory's job is to move this behavior to
 // .NET without changing a single cent unless a person approves the change.

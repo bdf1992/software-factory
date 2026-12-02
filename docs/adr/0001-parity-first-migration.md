@@ -3,7 +3,7 @@
 **Status:** accepted
 
 ## Context
-The legacy kernel has priced customer jobs for years. Customers have quoted, invoiced and planned against its exact output, including its rounding and its order of operations. A rewrite that is "more correct" still changes prices, and a changed price is a support ticket, a dispute or a lost customer.
+*The scenario this showcase models.* The kernel here was written for the demonstration, but it stands in for a real one: a legacy kernel that has priced customer jobs for years. Customers have quoted, invoiced and planned against its exact output, including its rounding and its order of operations. A rewrite that is "more correct" still changes prices, and a changed price is a support ticket, a dispute or a lost customer.
 
 ## Decision
 - Port behavior exactly first. Improvements are separate changes, each approved and recorded in the divergence register.

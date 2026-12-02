@@ -82,6 +82,22 @@ class R5_EvidenceIsValidatedBeforeAgreement(unittest.TestCase):
         self.assertEqual(parity.validate("modern", [JOB], ["J1|ERROR|malformed"]), [])
 
 
+class R7_FailedKernelProcessIsNotEvidence(unittest.TestCase):
+    """Follow-up review: a kernel that prints every row and then exits non-zero must fail parity."""
+
+    def test_nonzero_exit_is_rejected_even_with_complete_output(self):
+        from factory.accept import kernel_output
+        p = subprocess.run(["bash", "-c", f"echo '{ROW}'; exit 3"], capture_output=True, text=True)
+        self.assertEqual(parity.validate("modern", [JOB], p.stdout.splitlines()), [])  # the rows alone look fine
+        with self.assertRaises(RuntimeError):
+            kernel_output("modern", p)
+
+    def test_successful_exit_returns_the_rows(self):
+        from factory.accept import kernel_output
+        p = subprocess.run(["bash", "-c", f"echo '{ROW}'"], capture_output=True, text=True)
+        self.assertEqual(kernel_output("modern", p), [ROW])
+
+
 class R3_CorpusCoversTheInputContract(unittest.TestCase):
     def test_lexical_cases_from_the_review_are_in_the_corpus(self):
         jobs = "\n".join(corpus.generate(0))
@@ -105,6 +121,11 @@ class R1_CandidateCodeRunsWithoutSecretsNetworkOrWrites(unittest.TestCase):
         p = self.run_in(f"touch {Path(__file__).resolve().parent}/sandbox-probe")
         self.assertNotEqual(p.returncode, 0)
         self.assertFalse((Path(__file__).resolve().parent / "sandbox-probe").exists())
+
+    def test_checkout_and_home_are_not_mounted(self):
+        repo = Path(__file__).resolve().parent.parent
+        for path in (repo / "README.md", Path.home()):
+            self.assertNotEqual(self.run_in(f"test -e {path}").returncode, 0, f"{path} is visible in the sandbox")
 
     def test_network_is_unreachable(self):
         self.assertNotEqual(self.run_in("exec 3<>/dev/tcp/1.1.1.1/80").returncode, 0)

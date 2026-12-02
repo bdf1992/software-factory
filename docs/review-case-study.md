@@ -7,9 +7,9 @@ In December 2026 I commissioned an adversarial review of this repo at `11e58d8`,
 **Found.** The agent gate was a list of regular expressions. `System . IO . File . Exists("probe")`, `Console.Error.WriteLine(...)` and `typeof(Job).GetMethods()` all passed it. Accepted code then ran as an ordinary subprocess in a job whose environment held the API key.
 
 **Fix.** Three changes, each closing a different route:
-- **Execution boundary.** Compilation happens outside, since a proposal can only replace a method body in project files the factory owns. Everything that *runs* candidate code goes through bubblewrap: cleared environment, read-only filesystem, private `/tmp`, no network, new PID and IPC namespaces, CPU limit. Without bubblewrap the factory refuses to run candidates.
+- **Execution boundary.** Compilation happens outside, since a proposal can only replace a method body in project files the factory owns. Everything that *runs* candidate code goes through bubblewrap: cleared environment, no network, new PID and IPC namespaces, private `/tmp`, CPU limit, and a filesystem that contains only system directories, the toolchains and the build output (the checkout, home directories and runner files are not mounted). Without bubblewrap the factory refuses to run candidates.
 - **Resolved-symbol audit.** The regex list is gone. A small tool reads the compiled kernel's IL with `System.Reflection.Metadata` and rejects any type or member not on a reviewed allowlist. Spacing, aliases and qualified names cannot hide a reference that exists in the binary.
-- **Separated jobs.** The agent workflow is now two jobs. `propose` holds the key and only writes the proposal. `review` has no secrets and runs it in the sandbox.
+- **Separated jobs.** The agent workflow is now two jobs. `propose` holds the key and only writes the proposal. `review` is never given the key and runs it in the sandbox.
 
 **Evidence.** `R1_CandidateCodeRunsWithoutSecretsNetworkOrWrites`, `R1_NoSandboxMeansNoCandidateExecution`, and the `console-side-effect`, `file-probe-spaced` and `reflection-probe` mutants, each rejected by the audit.
 
@@ -52,6 +52,13 @@ In December 2026 I commissioned an adversarial review of this repo at `11e58d8`,
 **Fix.** One acceptance procedure (`factory/accept.py`) with five steps: build, audit, tests, parity, API parity. CI, the mutation check and agent review all call it. Reports distinguish "PASS (exact agreement)" from "PASS with N approved divergences" and list approved differences separately.
 
 **Evidence.** `R6_AgentReviewRunsTheFullAcceptanceProcedure`, which runs a real review end to end and checks that the `Math.Abs` proposal is rejected at the tests step while a faithful proposal is ready with exact agreement.
+
+## Follow-up pass
+
+A second look at the fixed code found three more items, all now closed:
+- **A failed kernel process could still pass.** Parity validated the rows but not the exit status, so a kernel that printed everything and then crashed was accepted. Both processes must now exit successfully (`R7_FailedKernelProcessIsNotEvidence`).
+- **"No secrets" overstated the boundary.** The first sandbox cleared the environment but mounted the whole host filesystem read-only. It now mounts only system directories, the toolchains and the build output. The API check's script is copied into the work directory, so nothing from the checkout is mounted (`test_checkout_and_home_are_not_mounted`).
+- **The ADRs read as real product history.** The modeled scenario is now labeled as such.
 
 ## What the guarantee is now
 

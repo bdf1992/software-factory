@@ -66,6 +66,13 @@ def sha(data: bytes | str) -> str:
     return hashlib.sha256(data.encode() if isinstance(data, str) else data).hexdigest()[:12]
 
 
+def kernel_output(name: str, p: subprocess.CompletedProcess) -> list[str]:
+    """A kernel's rows, only if the process succeeded. Output from a crashed or failing run is not evidence."""
+    if p.returncode != 0:
+        raise RuntimeError(f"{name} kernel exited {p.returncode}: {(p.stderr or '').strip()[-300:]}")
+    return p.stdout.splitlines()
+
+
 def build_legacy(out: Path) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     exe = out / "legacy"
@@ -145,10 +152,11 @@ def _run(src: Path, jobs_n: int, work: Path, steps: list[str], res: Result, stop
         return p.returncode == 0, (p.stdout.strip().splitlines() or ["no output"])[-1] if not fails else "; ".join(fails)[:600]
 
     def do_parity():
-        legacy = subprocess.run([str(bins / "legacy")], input="\n".join(job_lines) + "\n", capture_output=True,
-                                text=True, timeout=600).stdout.splitlines()
-        p = sandbox.run(["dotnet", str(bins / "cli" / "Estimator.Cli.dll")], [str(bins)], stdin="\n".join(job_lines) + "\n")
-        modern = p.stdout.splitlines()
+        stdin = "\n".join(job_lines) + "\n"
+        legacy = kernel_output("legacy", subprocess.run([str(bins / "legacy")], input=stdin, capture_output=True,
+                                                         text=True, timeout=600))
+        modern = kernel_output("modern", sandbox.run(["dotnet", str(bins / "cli" / "Estimator.Cli.dll")], [str(bins)],
+                                                      stdin=stdin))
         res.evidence = parity.validate("legacy", job_lines, legacy) + parity.validate("modern", job_lines, modern)
         res.diffs = parity.compare(job_lines, legacy, modern)  # computed for diagnosis; invalid evidence still fails
         res.open_ = parity.unexplained(res.diffs, parity.load_register(REGISTER))
@@ -158,9 +166,10 @@ def _run(src: Path, jobs_n: int, work: Path, steps: list[str], res: Result, stop
         return not res.evidence and not res.open_, parity.verdict(res.summary)
 
     def do_api():
-        p = sandbox.run(["python3", str(ROOT / "scripts" / "api_parity.py"), str(bins / "api" / "Estimator.Api.dll"),
-                         str(work / "jobs.txt"), str(work / "cli.txt"), dotnet_path()],
-                        [str(bins), str(ROOT / "scripts"), str(work)])
+        import shutil
+        shutil.copy(ROOT / "scripts" / "api_parity.py", work / "api_parity.py")  # mount nothing from the checkout
+        p = sandbox.run(["python3", str(work / "api_parity.py"), str(bins / "api" / "Estimator.Api.dll"),
+                         str(work / "jobs.txt"), str(work / "cli.txt"), dotnet_path()], [str(bins), str(work)])
         out = (p.stdout.strip().splitlines() or [p.stderr.strip()[-300:] or "no output"])[-1]
         return p.returncode == 0, out
 

@@ -14,4 +14,4 @@ Legacy leniency is a defect, so the fix follows the repo's legacy-support rule: 
 - The corpus has a lexical stratum (`L` ids) covering prefixes, separators, exponents, named values, overflow, whitespace and Unicode digits.
 
 ## Consequences
-Inputs the old kernel silently mispriced are now refused. That is a deliberate behavior change in the legacy product and would ship with release notes.
+Inputs the old kernel silently mispriced are now refused. In the modeled product that is a deliberate behavior change and would ship with release notes. Here, the defect itself was real: the review reproduced it against this repo's code.
