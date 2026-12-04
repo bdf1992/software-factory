@@ -42,6 +42,7 @@ System.MidpointRounding
 System.Object
 System.Object::.ctor
 System.Object::ToString
+System.OverflowException
 System.ReadOnlySpan`1
 System.ReadOnlySpan`1::Slice
 System.ReadOnlySpan`1::get_IsEmpty

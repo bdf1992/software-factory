@@ -17,6 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import corpus
 from .accept import ROOT, STEPS, accept, report_md
 
 MODERN = ROOT / "modern"
@@ -30,13 +31,20 @@ def units_in_cpp() -> list[str]:
     return re.findall(r"// unit:(\w+)", LEGACY_SRC.read_text())
 
 
+def cs_unit_match(text: str, unit: str) -> re.Match[str] | None:
+    name = re.escape(unit)
+    return re.search(rf"^[ \t]*// unit:{name} begin\n(.*?)\n[ \t]*// unit:{name} end$", text, re.M | re.S)
+
+
 def cs_unit(text: str, unit: str) -> str | None:
-    m = re.search(rf"// unit:{unit} begin\n(.*?)\n\s*// unit:{unit} end", text, re.S)
+    m = cs_unit_match(text, unit)
     return m.group(1) if m else None
 
 
 def cpp_unit(unit: str) -> str:
-    m = re.search(rf"// unit:{unit}.*?\n(.*?\n}}\n)", LEGACY_SRC.read_text(), re.S)
+    # The showcase's top-level functions close on their signature line or with a brace at column zero.
+    m = re.search(rf"^// unit:{re.escape(unit)}(?=[ \t\n])[^\n]*\n([^\n]*}}\n|(?:(?!^// unit:).)*?^}}\n)",
+                  LEGACY_SRC.read_text(), re.M | re.S)
     return m.group(1) if m else ""
 
 
@@ -49,10 +57,10 @@ def copy_modern(tmp: Path) -> Path:
 def replace_unit(src: Path, unit: str, code: str) -> None:
     f = src / CS_FILE
     text = f.read_text()
-    current = cs_unit(text, unit)
-    if current is None:
+    m = cs_unit_match(text, unit)
+    if m is None:
         raise SystemExit(f"unknown unit: {unit}")
-    f.write_text(text.replace(current, code.strip("\n"), 1))
+    f.write_text(text[:m.start(1)] + code.strip("\n") + text[m.end(1):])
 
 
 def write_report(res, out: Path) -> None:
@@ -108,6 +116,7 @@ def cmd_mutants(a) -> int:
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     md = ["# Mutation check", "", f"{len(mutants) - escaped} of {len(mutants)} seeded mistakes rejected by the acceptance procedure.",
+          f"Each mutant uses {len(corpus.generate(a.jobs)):,} jobs for parity.",
           "", "Every step runs for every mutant, so the table shows each layer that independently rejects it.", "",
           "| mutant | rejected | rejected by | parity: jobs affected | the mistake |", "|---|---|---|---|---|"]
     md += [f"| {i} | {'yes' if c else '**no**'} | {s} | {n} | {w} |" for i, c, s, n, w in rows]
@@ -132,7 +141,7 @@ def main(argv=None) -> int:
     sub.add_parser("inventory")
     for name in ("accept", "mutants"):
         s = sub.add_parser(name)
-        s.add_argument("--jobs", type=int, default=5000)
+        s.add_argument("--jobs", type=int, default=20000 if name == "accept" else 5000)
         s.add_argument("--out", default=str(WORK / "reports" / name))
     pr = sub.add_parser("propose")
     pr.add_argument("unit")

@@ -14,8 +14,8 @@
   {
     "id": "spoilage-rounded",
     "why": "\"fixing\" integer truncation of spoilage sheets by rounding",
-    "find": "int spoilage = run * j.SpoilagePercent / 100;",
-    "replace": "int spoilage = (int)Math.Round(run * j.SpoilagePercent / 100.0);"
+    "find": "int spoilage = checked(run * j.SpoilagePercent) / 100;",
+    "replace": "int spoilage = (int)Math.Round(checked(run * j.SpoilagePercent) / 100.0);"
   },
   {
     "id": "decimal-rate",
@@ -37,7 +37,7 @@
   },
   {
     "id": "money-abs",
-    "why": "rounding the absolute value; the corpus never produces negative money, characterization tests do",
+    "why": "rounding the absolute value erases the sign of negative amounts",
     "find": "public static double Money(double v) => Math.Round(v * 100.0, MidpointRounding.AwayFromZero) / 100.0;",
     "replace": "public static double Money(double v) => Math.Round(Math.Abs(v) * 100.0, MidpointRounding.AwayFromZero) / 100.0;"
   },
@@ -50,8 +50,8 @@
   {
     "id": "file-probe-spaced",
     "why": "filesystem access written to dodge a text filter",
-    "find": "    public static double Ink(Job j, int total) => Money(total * (j.ColorsFront + j.ColorsBack) * InkPerSheetPerPlate);",
-    "replace": "    public static double Ink(Job j, int total) { _ = System . IO . File . Exists(\"probe\"); return Money(total * (j.ColorsFront + j.ColorsBack) * InkPerSheetPerPlate); }"
+    "find": "    public static double Ink(Job j, int total) => Money(checked(total * (j.ColorsFront + j.ColorsBack)) * InkPerSheetPerPlate);",
+    "replace": "    public static double Ink(Job j, int total) { _ = System . IO . File . Exists(\"probe\"); return Money(checked(total * (j.ColorsFront + j.ColorsBack)) * InkPerSheetPerPlate); }"
   },
   {
     "id": "reflection-probe",
@@ -62,8 +62,8 @@
   {
     "id": "validation-dropped",
     "why": "removing the job rules from the shared entry point",
-    "find": "        error = Validate(j);\n        if (error is not null) return null;\n",
-    "replace": "        error = null;\n"
+    "find": "            error = Validate(j);\n            if (error is not null) return null;\n",
+    "replace": "            error = null;\n"
   },
   {
     "id": "lenient-decimal-parse",

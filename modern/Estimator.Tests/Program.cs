@@ -50,7 +50,8 @@ Check("Calculate rejects zero sheets per hour and zero colors",
       E.Calculate(Job() with { ColorsFront = 0 }, out var e2) is null && e2 == "invalid_job");
 const string Sample = "id=J1;qty=500;fw=3.5;fh=2;sw=19;sh=13;stock=42.5;cf=4;cb=0;bleed=0.125;mr=15;rate=85.3;sph=6000;spoil=3;markup=40;rush=0;cuts=4";
 foreach (var (field, bad) in new[] { ("qty", "500oops"), ("qty", "500.9"), ("stock", "1,000"), ("stock", "1e3"),
-                                     ("stock", "inf"), ("stock", "NaN"), ("qty", " 500"), ("qty", "9999999999"), ("rate", "0x10") })
+                                     ("stock", "inf"), ("stock", "NaN"), ("qty", " 500"), ("qty", "9999999999"),
+                                     ("rate", "0x10"), ("qty", "٥"), ("qty", "500\n"), ("stock", "42.5\n") })
 {
     var line = System.Text.RegularExpressions.Regex.Replace(Sample, $";{field}=[^;]*", $";{field}={bad}");
     Check($"input contract rejects {field}={bad}", LineFormat.Process(line) == "J1|ERROR|malformed", LineFormat.Process(line));

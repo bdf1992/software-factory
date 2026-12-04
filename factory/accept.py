@@ -85,7 +85,7 @@ def dotnet_build(project: Path, out: Path) -> None:
 
 
 def source_digest(src: Path) -> str:
-    files = sorted(p for p in src.rglob("*.cs") if "/bin/" not in str(p) and "/obj/" not in str(p))
+    files = sorted(p for p in src.rglob("*.cs") if {"bin", "obj"}.isdisjoint(p.relative_to(src).parts))
     return sha(b"".join(p.read_bytes() for p in files))
 
 
@@ -161,11 +161,13 @@ def _run(src: Path, jobs_n: int, work: Path, steps: list[str], res: Result, stop
         res.diffs = parity.compare(job_lines, legacy, modern)  # computed for diagnosis; invalid evidence still fails
         res.open_ = parity.unexplained(res.diffs, parity.load_register(REGISTER))
         res.summary = parity.summarize(res.diffs, res.open_, len(job_lines), res.evidence)
-        (work / "jobs.txt").write_text("\n".join(job_lines) + "\n")
+        (work / "jobs.txt").write_text(stdin, encoding="utf-8")
         (work / "cli.txt").write_text("\n".join(modern) + "\n")
         return not res.evidence and not res.open_, parity.verdict(res.summary)
 
     def do_api():
+        if not res.summary:
+            return False, "API parity requires line-protocol evidence from the parity step in the same run"
         import shutil
         shutil.copy(ROOT / "scripts" / "api_parity.py", work / "api_parity.py")  # mount nothing from the checkout
         p = sandbox.run(["python3", str(work / "api_parity.py"), str(bins / "api" / "Estimator.Api.dll"),

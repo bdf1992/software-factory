@@ -25,7 +25,7 @@ FIELDS = {"qty": ("qty", INT), "fw": ("finishedWidth", DEC), "fh": ("finishedHei
 def to_json(line: str) -> str | None:
     """JSON body for a job that satisfies the input contract; None for lexical cases JSON cannot carry."""
     kv = dict(p.split("=", 1) for p in line.split(";") if "=" in p)
-    if "id" not in kv or any(k not in kv or not rx.fullmatch(kv[k]) for k, (_, rx) in FIELDS.items()):
+    if not kv.get("id") or any(k not in kv or not rx.fullmatch(kv[k]) for k, (_, rx) in FIELDS.items()):
         return None
     parts = [f'"id":{json.dumps(kv["id"])}']
     for k, (name, rx) in FIELDS.items():
@@ -46,10 +46,48 @@ def same(line_row: str, api_row: str) -> bool:
     return all(float(x) == float(y) for x, y in zip(a[3:], b[3:]))
 
 
+def invalid_requests(url: str, sample: str) -> list[str]:
+    fields = {k: json.dumps(v) for k, v in json.loads(sample).items()}
+    cases = [(f"{field}={value}", {field: value})
+             for field, value in (("id", "null"), ("id", '""'), ("id", None), ("qty", "2147483648"),
+                                  ("pressRatePerHour", "1e39"), ("finishedWidth", "1e309"),
+                                  ("stockPerThousand", "1e308"))]
+    one_up = {"qty": "1", "finishedWidth": "10", "finishedHeight": "10", "sheetWidth": "10", "sheetHeight": "10",
+              "bleed": "0", "colorsFront": "1", "colorsBack": "0", "spoilagePercent": "0", "makereadyMinutes": "0",
+              "sheetsPerHour": "1", "stockPerThousand": "1", "pressRatePerHour": "1", "markupPercent": "0",
+              "rush": "false", "cuts": "0"}
+    cases += [
+        ("sheet count overflow", one_up | {"qty": "2147483647"}),
+        ("plate count overflow", one_up | {"colorsFront": "-2147483648", "colorsBack": "-2147483647"}),
+        ("imposition conversion overflow", one_up | {"finishedHeight": "20", "sheetWidth": "21474836480"}),
+        ("imposition product overflow", one_up | {"sheetWidth": "655370", "sheetHeight": "655370"}),
+        ("makeready sheet overflow", one_up | {"colorsFront": "429496730"}),
+        ("spoilage product overflow", one_up | {"qty": "100000", "spoilagePercent": "100000"}),
+        ("press makeready overflow", one_up | {"colorsFront": "2", "makereadyMinutes": "2147483647"}),
+        ("ink product overflow", one_up | {"qty": "1073741824", "colorsFront": "2"}),
+    ]
+    diffs = []
+    for label, overrides in cases:
+        parts = fields | overrides
+        body = "{" + ",".join(f'"{key}":{token}' for key, token in parts.items() if token is not None) + "}"
+        req = urllib.request.Request(url, data=body.encode(), headers={"content-type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                status = response.status
+        except urllib.error.HTTPError as e:
+            with e:
+                status = e.code
+        if status != 422:
+            diffs.append(f"{label}: expected HTTP 422, got {status}")
+    return diffs
+
+
 def main(api_dll: str, jobs_path: str, cli_path: str, dotnet: str = "dotnet") -> int:
-    jobs = open(jobs_path).read().splitlines()
+    with open(jobs_path, encoding="utf-8") as f:
+        jobs = f.read().splitlines()
     cli = open(cli_path).read().splitlines()
     port = 5099
+    url = f"http://127.0.0.1:{port}/estimate"
     env = dict(os.environ, ASPNETCORE_URLS=f"http://127.0.0.1:{port}")
     api = subprocess.Popen([dotnet, api_dll], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -63,7 +101,7 @@ def main(api_dll: str, jobs_path: str, cli_path: str, dotnet: str = "dotnet") ->
             body = to_json(job)
             if body is None:
                 continue
-            req = urllib.request.Request(f"http://127.0.0.1:{port}/estimate", data=body.encode(),
+            req = urllib.request.Request(url, data=body.encode(),
                                          headers={"content-type": "application/json"})
             try:
                 d = json.loads(urllib.request.urlopen(req, timeout=10).read())
@@ -76,6 +114,9 @@ def main(api_dll: str, jobs_path: str, cli_path: str, dotnet: str = "dotnet") ->
             if not (got == want or ("ERROR" not in got and "ERROR" not in want and not got.startswith("HTTP")
                                     and same(want, got))):
                 diffs.append(f"{job.split(';')[0]}: line {want} api {got}")
+        sample = next((body for job in jobs if (body := to_json(job)) is not None), None)
+        if sample is not None:
+            diffs.extend(invalid_requests(url, sample))
         print(json.dumps({"checked": checked, "differences": len(diffs), "examples": diffs[:10]}))
         return 0 if checked and not diffs else 1
     finally:
