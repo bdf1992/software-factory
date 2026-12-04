@@ -1,6 +1,7 @@
 # Mutation check
 
 12 of 12 seeded mistakes rejected by the acceptance procedure.
+Each mutant uses 5,268 jobs for parity.
 
 Every step runs for every mutant, so the table shows each layer that independently rejects it.
 
@@ -12,7 +13,7 @@ Every step runs for every mutant, so the table shows each layer that independent
 | decimal-rate | yes | audit,parity | 5 | moving the float press rate to decimal, which changes the stored value |
 | no-rotation | yes | tests,parity | 2162 | porting only the straight imposition layout |
 | run-sheets-truncated | yes | parity | 3806 | integer division where legacy rounds the run up |
-| money-abs | yes | tests,parity | 1 | rounding the absolute value; the corpus never produces negative money, characterization tests do |
+| money-abs | yes | tests,parity | 1 | rounding the absolute value erases the sign of negative amounts |
 | console-side-effect | yes | audit | 0 | a correct price plus a write to the console |
 | file-probe-spaced | yes | audit | 0 | filesystem access written to dodge a text filter |
 | reflection-probe | yes | audit | 0 | reflection over the kernel's own types |

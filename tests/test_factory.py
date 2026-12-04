@@ -1,12 +1,20 @@
 """Factory unit tests. Classes named R1-R6 reproduce the findings of the first external review."""
 import json
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from factory import corpus, parity, sandbox
+from factory import __main__ as cli, agent
+from factory.accept import accept, sha, source_digest
 
 ROW = "J1|4|100|1.00|2.00|0.10|0.75|3.85|5.39"
 JOB = "id=J1;qty=500;fw=3.5;fh=2;sw=19;sh=13;stock=42.5;cf=4;cb=0;bleed=0.125;mr=15;rate=85.3;sph=6000;spoil=3;markup=40;rush=0;cuts=4"
@@ -103,6 +111,68 @@ class R3_CorpusCoversTheInputContract(unittest.TestCase):
         jobs = "\n".join(corpus.generate(0))
         for token in (";qty=500oops;", ";qty=500.9;", ";stock=1,000;", ";stock=inf;", ";stock=1e3;"):
             self.assertIn(token, jobs)
+        self.assertIn(";qty=\u0665;", jobs)
+
+
+class UnitExtraction(unittest.TestCase):
+    def test_each_ledger_unit_extracts_only_its_function(self):
+        ledger = json.loads(cli.LEDGER.read_text())
+        text = (cli.MODERN / cli.CS_FILE).read_text()
+        self.assertEqual(len(ledger), 8)
+        for unit, entry in ledger.items():
+            with self.subTest(unit=unit):
+                cpp = cli.cpp_unit(unit)
+                name = "total_price" if unit == "total" else unit
+                self.assertEqual(re.findall(r"^static \w+ (\w+)\(", cpp, re.M), [name])
+                self.assertNotIn("// unit:", cpp)
+                cs = cli.cs_unit(text, unit)
+                self.assertIsNotNone(cs)
+                self.assertEqual(re.findall(r"^\s*public static \w+ (\w+)\(", cs, re.M), [entry["cs"].split(".")[-1]])
+                self.assertNotIn("// unit:", cs)
+
+    def test_unit_names_are_literal(self):
+        self.assertEqual(cli.cpp_unit("mon.y"), "")
+        self.assertIsNone(cli.cs_unit((cli.MODERN / cli.CS_FILE).read_text(), "mon.y"))
+
+    def test_replacement_targets_the_marked_block_even_if_its_text_appears_earlier(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            target = src / cli.CS_FILE
+            target.parent.mkdir()
+            target.write_text("    same\n    // unit:paper begin\n    same\n    // unit:paper end\n")
+            cli.replace_unit(src, "paper", "    changed")
+            self.assertEqual(target.read_text(), "    same\n    // unit:paper begin\n    changed\n    // unit:paper end\n")
+
+
+class FactoryEvidence(unittest.TestCase):
+    def test_digest_excludes_build_dirs_only_relative_to_source_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "bin" / "modern"
+            for subdir in ("core", "core/bin", "core/obj"):
+                d = src / subdir
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "code.cs").write_text(subdir)
+            self.assertEqual(source_digest(src), sha("core"))
+
+    def test_api_without_parity_rejects_even_with_stale_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name in ("jobs.txt", "cli.txt"):
+                (work / name).write_text("stale")
+            res = accept(cli.MODERN, 0, work=work, steps=["api"])
+        self.assertEqual(res.steps[-1], ("api", False,
+                         "API parity requires line-protocol evidence from the parity step in the same run"))
+
+
+class ProposalHandling(unittest.TestCase):
+    def test_model_json_can_follow_prose_and_unrelated_objects(self):
+        self.assertEqual(agent.proposal_json('Unclosed { prose, then {"summary": "ok"} and {"code": "return 1;"}'),
+                         {"code": "return 1;"})
+
+    def test_review_fence_is_longer_than_any_backtick_run_in_its_contents(self):
+        text = "comment\n````\n# Still text"
+        fence = chr(96) * 5
+        self.assertEqual(agent.fenced(text, "cpp"), f"{fence}cpp\n{text}\n{fence}")
 
 
 @unittest.skipUnless(sandbox.available(), "bubblewrap not available")
@@ -128,10 +198,27 @@ class R1_CandidateCodeRunsWithoutSecretsNetworkOrWrites(unittest.TestCase):
             self.assertNotEqual(self.run_in(f"test -e {path}").returncode, 0, f"{path} is visible in the sandbox")
 
     def test_network_is_unreachable(self):
-        self.assertNotEqual(self.run_in("exec 3<>/dev/tcp/1.1.1.1/80").returncode, 0)
+        p = sandbox.run(["python3", "-c", 'import socket; socket.create_connection(("1.1.1.1", 80), timeout=1)'], [])
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertRegex(p.stderr, r"(?:OSError|TimeoutError):")
 
 
 class R1_NoSandboxMeansNoCandidateExecution(unittest.TestCase):
+    def test_tool_paths_cannot_expose_root_or_home(self):
+        home = str(Path.home())
+        tools = {"python3": "/bin/python3", "dotnet": str(Path.home() / "bin" / "dotnet")}
+        with patch.object(sandbox.shutil, "which", side_effect=tools.get), patch.object(
+                sandbox.os.path, "realpath", side_effect=lambda path: path):
+            self.assertIsNone(sandbox.tool_root("python3"))
+            self.assertIsNone(sandbox.tool_root("dotnet"))
+            self.assertNotIn("/", sandbox.mounts([]))
+            self.assertNotIn(home, sandbox.mounts([]))
+
+    def test_explicit_mounts_cannot_expose_root_or_home(self):
+        for directory in ("/", str(Path.home())):
+            with self.subTest(directory=directory), self.assertRaises(sandbox.SandboxUnavailable):
+                sandbox.mounts([directory])
+
     def test_refuses_without_bubblewrap_unless_explicitly_allowed(self):
         real = sandbox.available
         sandbox.available = lambda: False
@@ -141,10 +228,6 @@ class R1_NoSandboxMeansNoCandidateExecution(unittest.TestCase):
                 sandbox.command(["true"], [])
         finally:
             sandbox.available = real
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 @unittest.skipUnless(sandbox.available() and subprocess.run(["which", "dotnet"], capture_output=True).returncode == 0,
@@ -167,4 +250,9 @@ class R6_AgentReviewRunsTheFullAcceptanceProcedure(unittest.TestCase):
         code, packet = self.review("total", "total_ok.cs")
         self.assertEqual(code, 0, packet[:800])
         self.assertIn("ready for human review", packet)
+        self.assertRegex(packet, r"\| audit \| pass \| audit: \d+ references, all allowed \|")
         self.assertIn("PASS (exact agreement)", packet)
+
+
+if __name__ == "__main__":
+    unittest.main()

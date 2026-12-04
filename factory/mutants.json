@@ -37,7 +37,7 @@
   },
   {
     "id": "money-abs",
-    "why": "rounding the absolute value; the corpus never produces negative money, characterization tests do",
+    "why": "rounding the absolute value erases the sign of negative amounts",
     "find": "public static double Money(double v) => Math.Round(v * 100.0, MidpointRounding.AwayFromZero) / 100.0;",
     "replace": "public static double Money(double v) => Math.Round(Math.Abs(v) * 100.0, MidpointRounding.AwayFromZero) / 100.0;"
   },

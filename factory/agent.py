@@ -10,6 +10,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import re
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -26,6 +27,25 @@ def context(unit: str) -> dict:
     jobs = corpus.generate(0)[:12]
     return {"unit": unit, "cpp": cpp_unit(unit), "current_cs": cs_unit((MODERN / CS_FILE).read_text(), unit),
             "rules": RULES.read_text(), "sample_inputs": jobs}
+
+
+def proposal_json(text: str) -> dict:
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", text):
+        try:
+            value, _ = decoder.raw_decode(text, match.start())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict) and isinstance(value.get("code"), str):
+            return value
+    raise SystemExit("model reply has no code string")
+
+
+def fenced(text: str, language: str = "") -> str:
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    text = text.rstrip("\n")
+    return f"{fence}{language}\n{text}\n{fence}"
 
 
 def propose(unit: str, out_dir: Path) -> int:
@@ -49,9 +69,7 @@ def propose(unit: str, out_dir: Path) -> int:
     with urllib.request.urlopen(req, timeout=120) as r:
         resp = json.loads(r.read())
     text = "".join(c.get("text", "") for c in resp.get("content", []))
-    d, _ = json.JSONDecoder().raw_decode(text, text.index("{"))
-    if not isinstance(d.get("code"), str):
-        raise SystemExit("model reply has no code string")
+    d = proposal_json(text)
     (out / "proposal.cs").write_text(d["code"].strip("\n") + "\n")
     (out / "notes.md").write_text((d.get("notes") or "(none)") + f"\n\nModel: {model}. Usage: {resp.get('usage', {})}\n")
     print(f"proposal written to {out / 'proposal.cs'} (not executed)")
@@ -84,9 +102,9 @@ def review(unit: str, proposal: Path, jobs: int, out_dir: Path) -> int:
     packet += [f"- {p}" for p in problems]
     if res is not None:
         packet += [report_md(res)]
-    packet += ["## Proposer notes", "", notes.read_text() if notes.exists() else "(none)", "",
-               "## Diff against the current port", "", "```diff", diff or "(identical)", "```", "",
-               "## Legacy unit", "", "```cpp", cpp_unit(unit).strip(), "```", ""]
+    packet += ["## Proposer notes", "", fenced(notes.read_text()) if notes.exists() else "(none)", "",
+               "## Diff against the current port", "", fenced(diff or "(identical)", "diff"), "",
+               "## Legacy unit", "", fenced(cpp_unit(unit).strip(), "cpp"), ""]
     (out / "REVIEW.md").write_text("\n".join(packet))
     print(f"{verdict}: {out / 'REVIEW.md'}")
     return 0 if verdict.startswith("ready") else 1

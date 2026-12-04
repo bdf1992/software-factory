@@ -1,4 +1,5 @@
 using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 
 // Kernel audit: every external type and member the compiled kernel references must be on a reviewed
@@ -46,22 +47,41 @@ foreach (var h in md.TypeReferences) refs.Add(RefName(h));
 foreach (var h in md.MemberReferences)
 {
     var m = md.GetMemberReference(h);
+    if (m.Parent.Kind == HandleKind.TypeDefinition) continue;
     var parent = m.Parent.Kind switch
     {
-        HandleKind.TypeReference or HandleKind.TypeDefinition or HandleKind.TypeSpecification => TypeName(m.Parent),
+        HandleKind.TypeReference or HandleKind.TypeSpecification => TypeName(m.Parent),
         HandleKind.MethodDefinition => "local",
         _ => m.Parent.Kind.ToString(),
     };
-    if (parent.StartsWith("Estimator.Core.")) continue; // the kernel's own members
     refs.Add($"{parent}::{md.GetString(m.Name)}");
 }
-refs.RemoveWhere(r => r.StartsWith("Estimator.Core."));
+
+var unsupported = new List<string>();
+if (md.GetTableRowCount(TableIndex.ModuleRef) != 0)
+    unsupported.Add("module references (including native imports)");
+
+// Generic calls target a local method or a MemberRef already checked above. External types in
+// their type arguments and in local-variable signatures are covered by the TypeRef scan.
+for (var row = 1; row <= md.GetTableRowCount(TableIndex.MethodSpec); row++)
+{
+    var method = md.GetMethodSpecification(MetadataTokens.MethodSpecificationHandle(row)).Method;
+    if (method.IsNil || method.Kind is not (HandleKind.MethodDefinition or HandleKind.MemberReference))
+        unsupported.Add("invalid generic method target");
+}
+for (var row = 1; row <= md.GetTableRowCount(TableIndex.StandAloneSig); row++)
+{
+    var signature = md.GetStandaloneSignature(MetadataTokens.StandaloneSignatureHandle(row));
+    if (signature.GetKind() != StandaloneSignatureKind.LocalVariables)
+        unsupported.Add("standalone call signature");
+}
 
 if (args.Length == 1) { foreach (var r in refs) Console.WriteLine(r); return 0; }
 
 var allowed = File.ReadAllLines(args[1]).Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith('#')).ToHashSet();
 bool Allowed(string r) => allowed.Contains(r) || (r.Contains("::") && allowed.Contains(r[..r.IndexOf("::")] + "::*"));
 var violations = refs.Where(r => !Allowed(r)).ToList();
+violations.AddRange(unsupported);
 foreach (var v in violations) Console.WriteLine($"not allowed: {v}");
 Console.WriteLine(violations.Count == 0 ? $"audit: {refs.Count} references, all allowed" : $"audit: {violations.Count} references not allowed");
 return violations.Count == 0 ? 0 : 1;
