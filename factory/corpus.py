@@ -66,7 +66,7 @@ def lexical(rng: random.Random) -> list[str]:
     for field, tokens in LEXICAL.items():
         for t in tokens:
             j = realistic(rng, 9000 + n); j["id"] = f"L{n:04d}"
-            out.append(line(j).replace(f";{field}={fmt(j[field])}", f";{field}={t.encode().decode('unicode_escape')}"))
+            out.append(line(j).replace(f";{field}={fmt(j[field])};", f";{field}={t};", 1))
             n += 1
     bad = ["id=M0000;qty=10", "id=M0001;qty=abc;fw=1;fh=1;sw=1;sh=1;stock=1;cf=1;cb=0;bleed=0;mr=1;rate=1;sph=1;"
            "spoil=0;markup=0;rush=0;cuts=0", "qty=5;fw=1"]

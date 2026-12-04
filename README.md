@@ -4,7 +4,7 @@
 
 [![ci](https://github.com/bdf1992/software-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/bdf1992/software-factory/actions/workflows/ci.yml)
 
-Agents are good at producing code that looks right. A migration needs code that *is* right, measured against the system customers already depend on. This repo is a working factory for that. The legacy kernel and its .NET port run side by side. Every output field of every job in a 20,000-job corpus is compared, at the line protocol and at the HTTP endpoint. Any proposed change, from a person or a model, goes through one acceptance procedure before anyone reviews it, and candidate code only ever runs in a sandbox: cleared environment, no network, and a read-only view of only the system directories, toolchains and build output. The checkout, home directories and runner files are not mounted.
+Agents are good at producing code that looks right. A migration needs code that *is* right, measured against the system customers already depend on. This repo is a working factory for that. The legacy kernel and its .NET port run side by side. Every output field is compared across 20,268 jobs at the line protocol and across the JSON-compatible subset at the HTTP endpoint. Any proposed change, from a person or a model, goes through one acceptance procedure before anyone reviews it, and candidate code only ever runs in a sandbox: cleared environment, no network, and a read-only view of only the system directories, toolchains and build output. The checkout, home directories and runner files are not mounted.
 
 The kernel is a small print estimator written for this showcase: imposition, sheets with makeready and spoilage, paper, press time, ink, finishing, markup, minimum charge and rush. It's deliberately legacy, with `double` money, a `float` rate, integer truncation and an order of operations that matters.
 
@@ -44,8 +44,8 @@ CI, the mutation check and the agent's review all run this same procedure.
 |---|---|
 | Factory tests: verifier, approvals, corpus, sandbox isolation, agent review end to end | pass |
 | Every legacy unit has a port | 8 of 8 |
-| Acceptance on 20,000+ jobs: build, audit, characterization, parity, API parity | exact agreement |
-| Seeded mistakes rejected, with every layer run on every mutant | 12 of 12 |
+| Acceptance on 20,268 jobs: build, audit, characterization, parity, API parity | exact agreement |
+| Seeded mistakes rejected, with every layer run on every mutant and 5,268 jobs for parity | 12 of 12 |
 
 ## The mistakes it catches
 

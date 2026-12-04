@@ -10,8 +10,8 @@ public static partial class LineFormat
     static readonly string[] Required =
         ["id", "qty", "fw", "fh", "sw", "sh", "stock", "cf", "cb", "bleed", "mr", "rate", "sph", "spoil", "markup", "rush", "cuts"];
 
-    [GeneratedRegex("^[+-]?[0-9]{1,9}$")] private static partial Regex IntToken();
-    [GeneratedRegex("^[+-]?[0-9]{1,12}(\\.[0-9]{1,6})?$")] private static partial Regex DecToken();
+    [GeneratedRegex(@"\A[+-]?[0-9]{1,9}\z")] private static partial Regex IntToken();
+    [GeneratedRegex(@"\A[+-]?[0-9]{1,12}(\.[0-9]{1,6})?\z")] private static partial Regex DecToken();
 
     static bool Int(string t, out int v)
     {
