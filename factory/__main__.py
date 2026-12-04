@@ -17,6 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import corpus
 from .accept import ROOT, STEPS, accept, report_md
 
 MODERN = ROOT / "modern"

@@ -32,7 +32,7 @@ flowchart LR
 |---|---|---|
 | Build | Kernel, CLI, API and tests compile. Compiling runs no candidate code. | `factory/accept.py` |
 | IL audit | Every type and member the compiled kernel references is on a reviewed allowlist: no console, files, network, processes, environment, threads or reflection | `modern/Estimator.Audit`, `factory/kernel-allowlist.txt` |
-| Characterization tests | Each named legacy rule still holds, including cases the corpus can't reach (negative money) | `modern/Estimator.Tests` |
+| Characterization tests | Each named legacy rule still holds, including explicit negative-money cases | `modern/Estimator.Tests` |
 | Parity | Each kernel returns one well-formed row per job, in order. Then every differing field is accounted for, against approvals bound to the exact input and the exact values reviewed. | `factory/parity.py` |
 | API parity | The ASP.NET Core endpoint returns what the line protocol returns, for every corpus job JSON can express | `scripts/api_parity.py` |
 
@@ -59,7 +59,7 @@ Each mutant is a change a careful engineer, or a model, could make. Every layer 
 | Moving the `float` press rate to `decimal` | audit, parity (**5** jobs of 5,268) |
 | Porting only the straight imposition layout | tests, parity |
 | Integer division where legacy rounds the run up | parity |
-| Rounding the absolute value (no corpus job has negative money) | tests |
+| Rounding the absolute value | tests, parity |
 | A correct price plus a console write | audit |
 | Filesystem access spaced out to dodge a text filter | audit |
 | Reflection over the kernel's own types | audit |
