@@ -48,11 +48,27 @@ def same(line_row: str, api_row: str) -> bool:
 
 def invalid_requests(url: str, sample: str) -> list[str]:
     fields = {k: json.dumps(v) for k, v in json.loads(sample).items()}
+    cases = [(f"{field}={value}", {field: value})
+             for field, value in (("id", "null"), ("id", '""'), ("id", None), ("qty", "2147483648"),
+                                  ("pressRatePerHour", "1e39"), ("finishedWidth", "1e309"),
+                                  ("stockPerThousand", "1e308"))]
+    one_up = {"qty": "1", "finishedWidth": "10", "finishedHeight": "10", "sheetWidth": "10", "sheetHeight": "10",
+              "bleed": "0", "colorsFront": "1", "colorsBack": "0", "spoilagePercent": "0", "makereadyMinutes": "0",
+              "sheetsPerHour": "1", "stockPerThousand": "1", "pressRatePerHour": "1", "markupPercent": "0",
+              "rush": "false", "cuts": "0"}
+    cases += [
+        ("sheet count overflow", one_up | {"qty": "2147483647"}),
+        ("plate count overflow", one_up | {"colorsFront": "-2147483648", "colorsBack": "-2147483647"}),
+        ("imposition conversion overflow", one_up | {"finishedHeight": "20", "sheetWidth": "21474836480"}),
+        ("imposition product overflow", one_up | {"sheetWidth": "655370", "sheetHeight": "655370"}),
+        ("makeready sheet overflow", one_up | {"colorsFront": "429496730"}),
+        ("spoilage product overflow", one_up | {"qty": "100000", "spoilagePercent": "100000"}),
+        ("press makeready overflow", one_up | {"colorsFront": "2", "makereadyMinutes": "2147483647"}),
+        ("ink product overflow", one_up | {"qty": "1073741824", "colorsFront": "2"}),
+    ]
     diffs = []
-    for field, value in (("id", "null"), ("id", '""'), ("id", None), ("qty", "2147483648"),
-                         ("pressRatePerHour", "1e39"), ("finishedWidth", "1e309"),
-                         ("stockPerThousand", "1e308")):
-        parts = fields | {field: value}
+    for label, overrides in cases:
+        parts = fields | overrides
         body = "{" + ",".join(f'"{key}":{token}' for key, token in parts.items() if token is not None) + "}"
         req = urllib.request.Request(url, data=body.encode(), headers={"content-type": "application/json"})
         try:
@@ -62,7 +78,7 @@ def invalid_requests(url: str, sample: str) -> list[str]:
             with e:
                 status = e.code
         if status != 422:
-            diffs.append(f"{field}={value}: expected HTTP 422, got {status}")
+            diffs.append(f"{label}: expected HTTP 422, got {status}")
     return diffs
 
 
