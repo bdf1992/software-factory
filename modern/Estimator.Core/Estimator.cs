@@ -17,22 +17,30 @@ public static class Estimator
 
     /// <summary>The legacy job rules. Every entry point (line protocol, HTTP) goes through Calculate, so all get them.</summary>
     public static string? Validate(Job j) =>
-        j.Qty <= 0 || j.SheetsPerHour <= 0 || j.ColorsFront + j.ColorsBack <= 0 ? "invalid_job" : null;
+        j.Qty <= 0 || j.SheetsPerHour <= 0 || checked(j.ColorsFront + j.ColorsBack) <= 0 ? "invalid_job" : null;
 
     public static Estimate? Calculate(Job j, out string? error)
     {
-        error = Validate(j);
-        if (error is not null) return null;
-        int up = Imposition(j);
-        if (up < 1)
+        try
         {
-            error = "does_not_fit";
+            error = Validate(j);
+            if (error is not null) return null;
+            int up = Imposition(j);
+            if (up < 1)
+            {
+                error = "does_not_fit";
+                return null;
+            }
+            int total = Sheets(j, up);
+            double p = Paper(j, total), pr = Press(j, total), ink = Ink(j, total), f = Finishing(j, total);
+            double sub = Money(p + pr + ink + f);
+            return new Estimate(j.Id, up, total, p, pr, ink, f, sub, TotalPrice(j, sub));
+        }
+        catch (OverflowException)
+        {
+            error = "invalid_job";
             return null;
         }
-        int total = Sheets(j, up);
-        double p = Paper(j, total), pr = Press(j, total), ink = Ink(j, total), f = Finishing(j, total);
-        double sub = Money(p + pr + ink + f);
-        return new Estimate(j.Id, up, total, p, pr, ink, f, sub, TotalPrice(j, sub));
     }
 
     // unit:money begin
@@ -44,8 +52,8 @@ public static class Estimator
     public static int Imposition(Job j)
     {
         double w = j.FinishedWidth + 2 * j.Bleed, h = j.FinishedHeight + 2 * j.Bleed;
-        int straight = (int)(j.SheetWidth / w) * (int)(j.SheetHeight / h);
-        int rotated = (int)(j.SheetWidth / h) * (int)(j.SheetHeight / w);
+        int straight = checked((int)(j.SheetWidth / w) * (int)(j.SheetHeight / h));
+        int rotated = checked((int)(j.SheetWidth / h) * (int)(j.SheetHeight / w));
         return Math.Max(straight, rotated);
     }
     // unit:imposition end
@@ -54,10 +62,10 @@ public static class Estimator
     public static int Sheets(Job j, int up)
     {
         int run = (int)Math.Ceiling(j.Qty / (double)up);
-        int plates = j.ColorsFront + j.ColorsBack;
-        int makeready = MakereadySheetsPerPlate * plates;
-        int spoilage = run * j.SpoilagePercent / 100; // integer division truncates, as in legacy
-        return run + makeready + spoilage;
+        int plates = checked(j.ColorsFront + j.ColorsBack);
+        int makeready = checked(MakereadySheetsPerPlate * plates);
+        int spoilage = checked(run * j.SpoilagePercent) / 100; // integer division truncates, as in legacy
+        return checked(run + makeready + spoilage);
     }
     // unit:sheets end
 
@@ -68,14 +76,14 @@ public static class Estimator
     // unit:press begin
     public static double Press(Job j, int total)
     {
-        int plates = j.ColorsFront + j.ColorsBack;
-        double hours = j.MakereadyMinutes * plates / 60.0 + total / (double)j.SheetsPerHour * (j.ColorsBack > 0 ? 2 : 1);
+        int plates = checked(j.ColorsFront + j.ColorsBack);
+        double hours = checked(j.MakereadyMinutes * plates) / 60.0 + total / (double)j.SheetsPerHour * (j.ColorsBack > 0 ? 2 : 1);
         return Money(hours * j.PressRatePerHour);
     }
     // unit:press end
 
     // unit:ink begin
-    public static double Ink(Job j, int total) => Money(total * (j.ColorsFront + j.ColorsBack) * InkPerSheetPerPlate);
+    public static double Ink(Job j, int total) => Money(checked(total * (j.ColorsFront + j.ColorsBack)) * InkPerSheetPerPlate);
     // unit:ink end
 
     // unit:finishing begin
